@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Settlesoft AR - Instant Torque</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;900&display=swap" rel="stylesheet">
+    
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html { 
+            width: 100%; height: 100%; overflow: hidden; 
+            background-color: #000; font-family: 'Montserrat', sans-serif; 
+        }
+
+        /* AR VIEWPORT (Kamera asli sebagai background) */
+        .ar-viewport {
+            position: relative; width: 100%; height: 100%; display: flex; flex-direction: column;
+        }
+        #webcam-feed {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            object-fit: cover; z-index: 1; transform: scaleX(-1); /* Mirroring untuk kamera depan laptop, otomatis menyesuaikan di HP */
+        }
+        #effects-canvas {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            z-index: 2; pointer-events: none;
+        }
+
+        /* OVERLAY UI LAYER */
+        .ui-layer {
+            position: relative; z-index: 3; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: space-between;
+            padding: 30px 20px; background: linear-gradient(180deg, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0.6) 100%);
+        }
+
+        /* HEADER & SCORE */
+        .header { text-align: center; color: #fff; }
+        .brand { font-size: 14px; letter-spacing: 2px; color: #0ea5e9; font-weight: 900; text-transform: uppercase; margin-bottom: 5px;}
+        .instruction { font-size: 18px; text-shadow: 0 2px 4px rgba(0,0,0,0.8); line-height: 1.3; font-weight: 700;}
+        
+        .score-box {
+            background: rgba(15, 23, 42, 0.85); border: 2px solid #0ea5e9;
+            padding: 12px 20px; border-radius: 12px; margin: 15px auto; width: fit-content;
+            display: none; box-shadow: 0 0 20px rgba(14, 165, 233, 0.4);
+            transform: scale(0); transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .score-box.show { display: block; transform: scale(1); }
+        .score-label { font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
+        .score-value { font-size: 22px; color: #fff; font-weight: 900; }
+
+        /* MASCOT "WATTI" (ANIMATED CSS) */
+        .watti-container {
+            position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 2; pointer-events: none; transition: all 0.5s ease-in-out;
+        }
+        .watti {
+            width: 70px; height: 70px; background: linear-gradient(135deg, #0ea5e9, #2563eb);
+            border-radius: 50%; display: flex; justify-content: center; align-items: center;
+            box-shadow: 0 0 30px #0ea5e9; transition: all 0.3s;
+        }
+        .watti svg { width: 35px; height: 35px; fill: #fff; }
+        
+        /* Watti Charging Shake Animation */
+        @keyframes shake {
+            0% { transform: translate(-50%, -50%) translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-50%, -50%) translate(-1px, -2px) rotate(-1deg); }
+            30% { transform: translate(-50%, -50%) translate(-3px, 0px) rotate(1deg); }
+            50% { transform: translate(-50%, -50%) translate(1px, 2px) rotate(0deg); }
+            70% { transform: translate(-50%, -50%) translate(-1px, 1px) rotate(-1deg); }
+            90% { transform: translate(-50%, -50%) translate(3px, 2px) rotate(0deg); }
+            100% { transform: translate(-50%, -50%) translate(1px, -2px) rotate(0deg); }
+        }
+        .watti-container.charging { animation: shake 0.1s infinite; }
+        .watti-container.charging .watti { box-shadow: 0 0 60px #38bdf8; background: #38bdf8; }
+        
+        /* Watti Jet Orbit Animation */
+        @keyframes jetOrbit {
+            0% { transform: translate(-50%, -50%) scale(1) rotate(0deg) translateX(0); opacity: 1; }
+            20% { transform: translate(-50%, -50%) scale(0.6) rotate(180deg) translateX(120px); }
+            40% { transform: translate(-50%, -50%) scale(0.4) rotate(360deg) translateX(-150px) translateY(-100px); }
+            60% { transform: translate(-50%, -50%) scale(0.8) rotate(540deg) translateX(100px) translateY(100px); }
+            85% { transform: translate(-50%, -50%) scale(1.2) rotate(720deg) translateX(0); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1) rotate(720deg); }
+        }
+        .watti-container.jet-launch { animation: jetOrbit 1.5s cubic-bezier(0.25, 1, 0.5, 1) forwards; }
+
+        /* PEDAL KONTROL (BOTTOM) */
+        .controls { display: flex; flex-direction: column; align-items: center; gap: 15px; }
+        .progress-container {
+            width: 80%; height: 6px; background: rgba(255,255,255,0.2); border-radius: 3px; overflow: hidden; opacity: 0; transition: opacity 0.3s;
+        }
+        .progress-bar { width: 0%; height: 100%; background: #0ea5e9; box-shadow: 0 0 10px #0ea5e9; }
+        
+        .pedal-btn {
+            width: 110px; height: 170px; background: #1e293b; border: 4px solid #475569;
+            border-radius: 20px; cursor: pointer; display: flex; flex-direction: column;
+            justify-content: space-between; align-items: center; padding: 20px 0;
+            box-shadow: 0 10px 0 #0f172a, 0 20px 30px rgba(0,0,0,0.5);
+            transition: all 0.1s ease; transform: translateY(0);
+            outline: none; -webkit-tap-highlight-color: transparent;
+        }
+        .pedal-btn:active, .pedal-btn.pressed {
+            transform: translateY(8px); box-shadow: 0 2px 0 #0f172a, 0 5px 15px rgba(0,0,0,0.5);
+            border-color: #0ea5e9; background: #0f172a;
+        }
+        .pedal-lines { width: 40px; display: flex; flex-direction: column; gap: 6px; }
+        .line { width: 100%; height: 4px; background: #475569; border-radius: 2px; }
+        .pedal-btn:active .line, .pedal-btn.pressed .line { background: #0ea5e9; box-shadow: 0 0 5px #0ea5e9; }
+        .pedal-text { color: #64748b; font-size: 12px; font-weight: 900; letter-spacing: 1px; }
+        .pedal-btn:active .pedal-text, .pedal-btn.pressed .pedal-text { color: #0ea5e9; }
+    </style>
+</head>
+<body>
+
+    <div class="ar-viewport">
+        <video id="webcam-feed" autoplay playsinline muted></video>
+        
+        <canvas id="effects-canvas"></canvas>
+
+        <div class="watti-container" id="wattiBox">
+            <div class="watti">
+                <svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.1-.33.11-.34C8.77 10.32 11.45 5.63 15.3 2h1l-1 7h3.5c.42 0 .55.26.43.52l-6.8 11.48h-.43z"/></svg>
+            </div>
+        </div>
+
+        <div class="ui-layer">
+            <div class="header">
+                <div class="brand">Settlesoft OS × BYD</div>
+                <div class="instruction" id="promptText">Tahan Pedal GAS 3 Detik untuk menyalurkan Torsi Instan!</div>
+                
+                <div class="score-box" id="scoreDisplay">
+                    <div class="score-label">Torque Level Acquired</div>
+                    <div class="score-value">100/100 PTS</div>
+                </div>
+            </div>
+
+            <div class="controls">
+                <div class="progress-container" id="progressWrap">
+                    <div class="progress-bar" id="progressBar"></div>
+                </div>
+                
+                <button class="pedal-btn" id="gasPedal">
+                    <div class="pedal-lines">
+                        <div class="line"></div><div class="line"></div><div class="line"></div>
+                    </div>
+                    <span class="pedal-text">GAS</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. AKTIVASI KAMERA NATIVE (ANTI 404)
+        const video = document.getElementById('webcam-feed');
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            navigator.mediaDevices.getUserMedia({ 
+                video: { facingMode: "environment" } // Mengutamakan kamera belakang pada Smartphone
+            })
+            .then(function(stream) {
+                video.srcObject = stream;
+            })
+            .catch(function(err) {
+                console.log("Akses kamera ditolak atau tidak tersedia, fallback menggunakan simulasi gelap.");
+            });
+        }
+
+        // 2. LOGIK & ANIMASI PARTIKEL (CANVAS INTERAKTIF)
+        const canvas = document.getElementById('effects-canvas');
+        const ctx = canvas.getContext('2d');
+        
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        let particles = [];
+        let isPressing = false;
+        let pressStartTime = 0;
+        let holdDuration = 3000; // 3 Detik target
+        let gameCompleted = false;
+
+        class ElectricParticle {
+            constructor() {
+                // Berawal dari area imajiner Baterai (bawah) menuju Roda/Watti (tengah)
+                this.x = Math.random() * canvas.width;
+                this.y = canvas.height - 150;
+                this.targetX = canvas.width / 2;
+                this.targetY = canvas.height * 0.4;
+                this.speed = Math.random() * 8 + 5;
+                this.size = Math.random() * 4 + 2;
+                this.alpha = 1;
+            }
+            update() {
+                let dx = this.targetX - this.x;
+                let dy = this.targetY - this.y;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                
+                if (dist > 5) {
+                    this.x += (dx / dist) * this.speed;
+                    this.y += (dy / dist) * this.speed;
+                } else {
+                    this.alpha -= 0.1; // Menghilang saat sampai target
+                }
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#0ea5e9';
+                ctx.fillStyle = '#38bdf8';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            if (isPressing && !gameCompleted) {
+                // Selalu produksi partikel baru saat ditekan
+                for(let i=0; i<3; i++) {
+                    particles.push(new ElectricParticle());
+                }
+                
+                // Hitung progres waktu holding
+                let elapsed = Date.now() - pressStartTime;
+                let percent = Math.min((elapsed / holdDuration) * 100, 100);
+                document.getElementById('progressBar').style.width = percent + '%';
+                
+                if (elapsed >= holdDuration) {
+                    triggerSuccess();
+                }
+            }
+
+            particles.forEach((p, index) => {
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) particles.splice(index, 1);
+            });
+
+            requestAnimationFrame(animate);
+        }
+        animate();
+
+        // 3. INTERAKSI TAP AND HOLD CONTROL
+        const pedal = document.getElementById('gasPedal');
+        const wattiBox = document.getElementById('wattiBox');
+        const progressWrap = document.getElementById('progressWrap');
+
+        // Mendukung Desktop & Mobile Touch Screen
+        pedal.addEventListener('mousedown', startPress);
+        pedal.addEventListener('touchstart', (e) => { e.preventDefault(); startPress(); });
+        window.addEventListener('mouseup', endPress);
+        window.addEventListener('touchend', endPress);
+
+        function startPress() {
+            if (gameCompleted) return;
+            isPressing = true;
+            pressStartTime = Date.now();
+            wattiBox.classList.add('charging');
+            progressWrap.style.opacity = '1';
+        }
+
+        function endPress() {
+            if (gameCompleted) return;
+            isPressing = false;
+            wattiBox.classList.remove('charging');
+            document.getElementById('progressBar').style.width = '0%';
+            progressWrap.style.opacity = '0';
+        }
+
+        // 4. EFEK FUN (SUKSES) - WATTI TRANSFORM JADI JET
+        function triggerSuccess() {
+            gameCompleted = true;
+            isPressing = false;
+            
+            wattiBox.classList.remove('charging');
+            wattiBox.classList.add('jet-launch'); // Memicu animasi orbit kilat melingkar
+            progressWrap.style.opacity = '0';
+            pedal.classList.add('pressed'); // Mengunci posisi pedal terinjak
+            
+            document.getElementById('promptText').innerText = "⚡ TORSI INSTAN BYD BERHASIL DIPICU! ⚡";
+            document.getElementById('promptText').style.color = "#a3e635";
+
+            // Tampilkan Skor Evaluasi Akhir
+            setTimeout(() => {
+                document.getElementById('scoreDisplay').classList.add('show');
+            }, 1000);
+        }
+    </script>
+</body>
+</html>
